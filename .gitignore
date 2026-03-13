@@ -1,0 +1,4 @@
+*images
+*__pycache__
+*.pt
+db_data

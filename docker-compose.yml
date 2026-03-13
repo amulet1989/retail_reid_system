@@ -1,0 +1,124 @@
+services:
+  # 1. Base de Datos Relacional (Metadatos y SKUs)
+  postgres_db:
+    image: postgres:15-alpine
+    container_name: postgres_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db_data/postgres_data:/var/lib/postgresql/data
+    networks:
+      - retail_net
+
+  # UI para PostgreSQL
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pgadmin_ui
+    restart: always
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@retail.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres_db
+    networks:
+      - retail_net
+      
+  # 2. Base de Datos Vectorial (Embeddings DINOv2 / CLIP)
+  vector_db:
+    image: qdrant/qdrant:latest
+    container_name: vector_db
+    restart: always
+    ports:
+      - "6333:6333" # REST API
+      - "6334:6334" # gRPC
+    volumes:
+      - ./db_data/qdrant_data:/qdrant/storage
+    networks:
+      - retail_net
+
+  # 3. Caché y Almacenamiento rápido (Descriptores Locales)
+  redis_cache:
+    image: redis:7-alpine
+    container_name: redis_cache
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - ./db_data/redis_data:/data
+    networks:
+      - retail_net
+
+  # 4. Triton Inference Server (Modelos de IA)
+  triton_server:
+    build:
+      context: .
+      dockerfile: Dockerfile.triton
+    container_name: triton_server
+    command: ["tritonserver", "--model-repository=/models"]
+    restart: always
+    shm_size: '8g' # Importante para transferir tensores grandes
+    ports:
+      - "8000:8000" # HTTP
+      - "8001:8001" # gRPC
+      - "8002:8002" # Metrics
+    volumes:
+      - ./triton_model_repository:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - retail_net
+
+  # 5. API Gateway (FastAPI)
+  api_gateway:
+    build: 
+      context: ./api_gateway
+    container_name: api_gateway
+    restart: always
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_HOST=${POSTGRES_HOST}
+      - QDRANT_HOST=${QDRANT_HOST}
+      - REDIS_HOST=${REDIS_HOST}
+      - TRITON_GRPC_URL=${TRITON_GRPC_URL}
+    ports:
+      - "8080:8000"
+    depends_on:
+      - postgres_db
+      - vector_db
+      - redis_cache
+      - triton_server
+    networks:
+      - retail_net
+
+  # 6. Web UI (Streamlit)
+  web_ui:
+    build:
+      context: ./web_ui
+    container_name: web_ui
+    restart: always
+    environment:
+      - API_URL=${API_URL}
+    ports:
+      - "8501:8501"
+    depends_on:
+      - api_gateway
+    networks:
+      - retail_net
+
+networks:
+  retail_net:
+    driver: bridge
