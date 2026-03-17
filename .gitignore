@@ -2,3 +2,4 @@
 *__pycache__
 *.pt
 db_data
+*features_cache
